@@ -34,16 +34,16 @@ When an article is paywalled, the plugin:
 1. Opens the article page in your browser (using the canonical DOI URL so the browser follows the publisher's redirect chain with its own cookies)
 2. Shows a non-blocking notification in Zotero: *"N paywalled items opened in browser. If needed, complete your institutional or publisher login, then click the Zotero Connector to save the PDF."*
 
-In your browser, complete any required login (institutional proxy, publisher account, etc.) so you can see the full article, then click the **Zotero Connector** button. This normally creates a duplicate record in Zotero — but the plugin detects it automatically and merges it:
+In your browser, complete any required login (institutional proxy, publisher account, etc.) so you can see the full article, then click the **Zotero Connector** button. This normally creates a duplicate record in Zotero, which the plugin detects and merges:
 
 - Attachments (PDF, snapshot) are moved to your existing item
-- The duplicate record is silently deleted
+- The duplicate record is moved to the Zotero trash
 - A brief "Merged: 1 attachment added to existing item" notification confirms it worked
 
 You don't need to do anything in Zotero — just click the Connector and the duplicate disappears.
 
 > [!WARNING]
-> Auto-merge runs whenever the plugin is enabled, not only after a fetch. Any newly added item with attachments whose DOI matches an item already in that library is merged into the older one. Its attachments are moved and blank fields on the older item are filled in; the new record is then **permanently deleted** (it does not go to the Zotero trash), along with any notes, tags and collection memberships it had.
+> Auto-merge applies only to items the plugin sent to the browser in the last two hours (until Zotero is restarted). The older item receives the new copy's attachments, notes, tags and collections, and blank fields are filled in. The new copy goes to the Zotero trash, so it can be restored.
 
 ### 4. Web snapshots
 For items that aren't journal articles (web pages, blog posts, reports, etc.) and for journal articles where the full article page is actually accessible, the plugin saves a web snapshot. This captures the page content locally in Zotero for offline reading and searching.

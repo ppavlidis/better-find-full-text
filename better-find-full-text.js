@@ -14,11 +14,10 @@
 //
 // ── Auto-merge duplicates ─────────────────────────────────────────────────────
 //
-//   Watches for newly-added items. When the Zotero Connector saves an item
-//   that already exists in the library (matched by DOI), the plugin waits up
-//   to 30 s for the Connector to finish attaching files, then silently moves
-//   any new PDF/snapshot attachments to the existing item and deletes the
-//   duplicate. A brief progress-window notification confirms the merge.
+//   Applies only to items this plugin queued for the browser in the last two
+//   hours. When the Zotero Connector then saves a copy (matched by DOI), the
+//   plugin waits up to 30 s for attachments, moves attachments, notes, tags and
+//   collections to the existing item, and moves the copy to the Zotero trash.
 
 var BetterFindFullText = {
 
@@ -41,6 +40,8 @@ var BetterFindFullText = {
 	_pendingMerges: new Map(),   // duplicateItemId → { canonicalId, timer }
 	_recentlyAdded: new Map(),   // itemId → timestamp (items added in last 2 min)
 	_notifierID: null,
+	_awaitingBrowser: new Map(), // itemId queued for the browser → timestamp
+	AWAIT_MS: 2 * 60 * 60 * 1000,
 
 	// Batch state — used to let the user cancel a running batch via the
 	// context menu. A batch runs inside _onMenuCommand's for-loop and checks
@@ -64,6 +65,7 @@ var BetterFindFullText = {
 		}
 		this._pendingMerges.clear();
 		this._recentlyAdded.clear();
+		this._awaitingBrowser.clear();
 	},
 
 	addToAllWindows() {
@@ -566,6 +568,9 @@ var BetterFindFullText = {
 		// Open all paywalled URLs in the browser and show a persistent (non-modal,
 		// non-blocking) progress window. It stays until the user dismisses it so
 		// Zotero never steals focus away from the browser.
+		// Only these items may receive a merged Connector copy (see _findCanonicalByDOI).
+		for (const { item } of paywalled) this._awaitingBrowser.set(item.id, Date.now());
+
 		if (paywalled.length && openPaywalled) {
 			for (const { url } of paywalled) Zotero.launchURL(url);
 		}
@@ -589,7 +594,7 @@ var BetterFindFullText = {
 				`${n} paywalled item${n > 1 ? "s" : ""} opened in browser.\n` +
 				`If needed, complete your institutional or publisher login,\n` +
 				`then click the Zotero Connector to save the PDF. Duplicates\n` +
-				`will be auto-merged into your existing items.`
+				`will be merged into your existing items.`
 			);
 		}
 		// The description grows the window; re-fix position so the summary isn't
@@ -1397,7 +1402,7 @@ var BetterFindFullText = {
 	//
 	// When the Zotero Connector saves an item that already exists in the library
 	// (same DOI), we wait up to 30 s for the Connector to finish attaching files,
-	// then move those attachments to the existing item and delete the duplicate.
+	// then move them to the queued item and move the duplicate to the trash.
 
 	_registerNotifier() {
 		const self = this;
@@ -1505,9 +1510,8 @@ var BetterFindFullText = {
 		}, delayMs);
 	},
 
-	// Find an existing item in the same library with the same DOI, older than
-	// the given item (i.e., not the item itself, not something added at the same
-	// time). Returns the oldest match, or null.
+	// Find an older item in the same library with the same DOI that this plugin
+	// queued for the browser. Returns the oldest such match, or null.
 	async _findCanonicalByDOI(newItem, doi) {
 		try {
 			const s = new Zotero.Search();
@@ -1516,7 +1520,8 @@ var BetterFindFullText = {
 			const ids = await s.search();
 
 			const others = ids
-				.filter(id => id !== newItem.id)
+				.filter(id => id < newItem.id &&
+					Date.now() - (this._awaitingBrowser.get(id) || 0) < this.AWAIT_MS)
 				.map(id => Zotero.Items.get(id))
 				.filter(it => it?.isRegularItem());
 
@@ -1546,7 +1551,7 @@ var BetterFindFullText = {
 	// Copy creators and any blank scalar fields from `source` onto `target`,
 	// filling gaps only — existing data on `target` is never overwritten. Used
 	// so a sparse canonical inherits authors/metadata from the richer duplicate
-	// before the duplicate is erased. Saves `target` if anything changed.
+	// before the duplicate is trashed. Saves `target` if anything changed.
 	async _backfillFields(source, target) {
 		try {
 			let changed = false;
@@ -1595,7 +1600,7 @@ var BetterFindFullText = {
 	async _doMerge(newItemId, canonicalId) {
 		const newItem   = Zotero.Items.get(newItemId);
 		const canonical = Zotero.Items.get(canonicalId);
-		if (!newItem || !canonical) {
+		if (!newItem || !canonical || newItem.deleted || canonical.deleted) {
 			log(`Merge aborted: item(s) no longer exist`);
 			return;
 		}
@@ -1614,30 +1619,41 @@ var BetterFindFullText = {
 
 		log(`Merging ${attIDs.length} attachment(s) from duplicate ${newItemId} → ${canonicalId}`);
 
-		let moved = 0;
-		for (const attID of attIDs) {
-			const att = Zotero.Items.get(attID);
-			if (!att) continue;
+		let moved = 0, failed = 0;
+		for (const childID of [...attIDs, ...newItem.getNotes()]) {
+			const child = Zotero.Items.get(childID);
+			if (!child) continue;
 			try {
-				att.parentID = canonicalId;
-				await att.saveTx();
-				moved++;
+				child.parentID = canonicalId;
+				await child.saveTx();
+				if (attIDs.includes(childID)) moved++;
 			} catch (e) {
-				log(`Failed to move attachment ${attID}: ${e}`);
+				failed++;
+				log(`Failed to move child item ${childID}: ${e}`);
 			}
 		}
 
-		if (!moved) {
-			log(`No attachments could be moved — leaving duplicate intact`);
+		if (failed || !moved) {
+			log(`Could not move everything — leaving duplicate ${newItemId} in the library`);
 			return;
 		}
 
-		// Delete the now-empty duplicate.
+		// Carry tags and collections across, then trash (recoverable) the copy.
 		try {
-			await newItem.eraseTx();
-			log(`Deleted duplicate item ${newItemId}`);
+			for (const { tag, type } of newItem.getTags()) {
+				if (!canonical.hasTag(tag)) canonical.addTag(tag, type);
+			}
+			for (const collectionID of newItem.getCollections()) {
+				canonical.addToCollection(collectionID);
+			}
+			await canonical.saveTx();
+			newItem.deleted = true;
+			await newItem.saveTx();
+			this._awaitingBrowser.delete(canonicalId);
+			log(`Moved duplicate item ${newItemId} to the trash`);
 		} catch (e) {
-			log(`Failed to delete duplicate ${newItemId}: ${e}`);
+			log(`Failed to finish merge of ${newItemId}: ${e}`);
+			return;
 		}
 
 		// Brief notification.
