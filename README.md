@@ -26,7 +26,7 @@ For each selected item, the plugin works through a series of strategies in order
 Runs the same lookup as Zotero's built-in "Find Available PDF": tries DOI resolution, Unpaywall (open-access PDFs), the item's URL field, and any custom resolvers you've configured in Zotero preferences. If this succeeds, you get a PDF silently with no further steps.
 
 ### 2. Direct PDF check
-Fetches the article page and checks whether `citation_pdf_url` — a metadata tag that publishers embed in every article page — resolves to an actual PDF. If you have institutional access (e.g. via a university proxy configured in your browser or Zotero), the PDF downloads automatically. If the URL exists but isn't serving a PDF, the plugin knows the article is paywalled and moves to the next step.
+Fetches the article page and checks whether `citation_pdf_url` — a metadata tag that publishers embed in every article page — resolves to an actual PDF. If Zotero itself has access (for example on a campus network or VPN, or through a proxy set up for Zotero), the PDF downloads automatically. A login held only in your web browser does not count here; that case is handled by the next step. If the URL exists but isn't serving a PDF, the plugin knows the article is paywalled and moves to the next step.
 
 ### 3. Paywall handling + Connector workflow
 When an article is paywalled, the plugin:
@@ -41,6 +41,9 @@ In your browser, complete any required login (institutional proxy, publisher acc
 - A brief "Merged: 1 attachment added to existing item" notification confirms it worked
 
 You don't need to do anything in Zotero — just click the Connector and the duplicate disappears.
+
+> [!WARNING]
+> Auto-merge runs whenever the plugin is enabled, not only after a fetch. Any newly added item with attachments whose DOI matches an item already in that library is merged into the older one. Its attachments are moved and blank fields on the older item are filled in; the new record is then **permanently deleted** (it does not go to the Zotero trash), along with any notes, tags and collection memberships it had.
 
 ### 4. Web snapshots
 For items that aren't journal articles (web pages, blog posts, reports, etc.) and for journal articles where the full article page is actually accessible, the plugin saves a web snapshot. This captures the page content locally in Zotero for offline reading and searching.
@@ -82,7 +85,7 @@ For long batches, use **Cancel Better Find Full Text** from the context menu. Th
 
 - **Institutional proxy**: if your university uses a browser-based proxy (e.g. EZproxy), make sure you're logged in before clicking the Connector. The plugin opens the publisher page in your browser, so the proxy needs to be active there.
 - **Multiple items**: select as many items as you want. The plugin processes them all, opens all paywalled articles in the browser at once, and shows one combined notification.
-- **Existing PDFs**: items that already have a real PDF on disk are skipped automatically. Force retry does not override this — it only cleans up bad snapshots.
+- **Existing PDFs**: items that already have a real PDF on disk are skipped automatically. Force retry overrides this (see above).
 
 ## Limitations
 
